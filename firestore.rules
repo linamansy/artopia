@@ -43,15 +43,20 @@ service cloud.firestore {
 
     match /bookings/{id} {
       allow read, update, delete: if isAdmin();
-      allow create: if request.resource.data.keys().hasOnly(['customer_name', 'phone', 'product_id', 'slot_id', 'participants', 'total_amount', 'deposit_amount', 'balance_amount', 'booking_status', 'payment_status', 'created_at'])
-        && request.resource.data.keys().hasAll(['customer_name', 'phone', 'product_id', 'slot_id', 'participants', 'total_amount', 'deposit_amount', 'balance_amount', 'booking_status', 'payment_status', 'created_at'])
+      allow create: if request.resource.data.keys().hasOnly(['customer_name', 'phone', 'customer_email', 'product_id', 'slot_id', 'participants', 'total_amount', 'deposit_amount', 'balance_amount', 'payment_plan', 'booking_status', 'payment_status', 'created_at'])
+        && request.resource.data.keys().hasAll(['customer_name', 'phone', 'product_id', 'slot_id', 'participants', 'total_amount', 'deposit_amount', 'balance_amount', 'payment_plan', 'booking_status', 'payment_status', 'created_at'])
         && request.resource.data.customer_name is string && request.resource.data.customer_name.size() >= 1 && request.resource.data.customer_name.size() <= 100
         && request.resource.data.phone is string && request.resource.data.phone.size() >= 3 && request.resource.data.phone.size() <= 25
         && request.resource.data.product_id in ['tree', 'snowman', 'lantern-tree']
         && request.resource.data.participants is int && request.resource.data.participants >= 1 && request.resource.data.participants <= 6
         && request.resource.data.total_amount == 680 * request.resource.data.participants
-        && request.resource.data.deposit_amount == 340 * request.resource.data.participants
-        && request.resource.data.balance_amount == 340 * request.resource.data.participants
+        && request.resource.data.payment_plan in ['deposit', 'full']
+        && ((request.resource.data.payment_plan == 'deposit' && request.resource.data.deposit_amount == 340 * request.resource.data.participants)
+          || (request.resource.data.payment_plan == 'full' && request.resource.data.deposit_amount == 680 * request.resource.data.participants))
+        && request.resource.data.balance_amount == request.resource.data.total_amount - request.resource.data.deposit_amount
+        && (!('customer_email' in request.resource.data) || (request.resource.data.customer_email is string
+            && request.resource.data.customer_email.size() <= 120
+            && request.resource.data.customer_email.matches('^[^@\\s]+@[^@\\s]+[.][^@\\s]+$')))
         && request.resource.data.booking_status == 'pending'
         && request.resource.data.payment_status == 'pending'
         && request.resource.data.created_at == request.time

@@ -1,7 +1,12 @@
 // Artopia owner dashboard: overview, bookings and schedule, backed by Firestore.
 const V = '13.4.0', BASE = `https://www.gstatic.com/firebasejs/${V}/`;
 const DEMO = new URLSearchParams(location.search).has('demo') && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-const DAYS = { thu: 'Thursday', fri: 'Friday', sat: 'Saturday' }, DAY_ORDER = { thu: 1, fri: 2, sat: 3 };
+const DAYS = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
+const DAY_ORDER = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7 };
+// Weekly schedule: Monday to Thursday 8 to 10 PM; Friday to Sunday 1 to 3, 4 to 6 and 8 to 10 PM.
+const SCHEDULE = { mon: [['20:00', '22:00']], tue: [['20:00', '22:00']], wed: [['20:00', '22:00']], thu: [['20:00', '22:00']],
+  fri: [['13:00', '15:00'], ['16:00', '18:00'], ['20:00', '22:00']], sat: [['13:00', '15:00'], ['16:00', '18:00'], ['20:00', '22:00']], sun: [['13:00', '15:00'], ['16:00', '18:00'], ['20:00', '22:00']] };
+const slotId = (day, start) => `${day}-${start.slice(0, 2)}`;
 const DESIGNS = { tree: 'Tree on Canvas', snowman: 'Snowman on Canvas', 'lantern-tree': 'Lantern Tree on Canvas' };
 const STATUS = { pending: 'Waiting', confirmed: 'Confirmed', cancelled: 'Cancelled' };
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -15,7 +20,7 @@ const t12 = t => { const [h, m] = String(t || '0:0').split(':').map(Number); ret
 const slotTime = s => `${t12(s.start_time)} to ${t12(s.end_time)} PM`;
 const dateText = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
 const created = b => { const d = b.created_at?.toDate ? b.created_at.toDate() : b.created_at ? new Date(b.created_at) : null; return d ? d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
-const waLink = (phone, text) => { let d = String(phone || '').replace(/\D/g, ''); if (d.startsWith('0')) d = '20' + d.slice(1); return d.length >= 10 ? `https://wa.me/${d}?text=${encodeURIComponent(text)}` : ''; };
+const mailLink = (b) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.customer_email || '') ? `mailto:${b.customer_email}?subject=${encodeURIComponent('Your Artopia Christmas workshop booking')}` : '';
 
 let fb = null, days = {}, slots = [], bookings = [], view = 'overview', statusFilter = '';
 
@@ -57,10 +62,30 @@ async function load() {
     getDocs(collection(fb.db, 'days')), getDocs(collection(fb.db, 'slots')),
     getDocs(query(collection(fb.db, 'bookings'), orderBy('created_at', 'desc')))]);
   days = {}; daySnap.forEach(d => days[d.id] = d.data());
+  if (!days.mon && await applySchedule(slotSnap)) return load();
   slots = slotSnap.docs.map(d => ({ ...d.data(), id: d.id, booked: Number(d.data().booked) || 0 }))
     .sort((a, b) => (DAY_ORDER[a.day_code] || 9) - (DAY_ORDER[b.day_code] || 9) || String(a.start_time).localeCompare(String(b.start_time)));
   bookings = bookSnap.docs.map(d => ({ ...d.data(), id: d.id }));
   render();
+}
+
+// One-time move to the weekly schedule above. It runs on the first owner sign-in after this
+// update (when there is no Monday yet): adds the missing days and time slots and closes the old
+// slots that are not in the schedule. Bookings and seat counts are kept.
+async function applySchedule(slotSnap) {
+  const { writeBatch, doc } = fb.fs, batch = writeBatch(fb.db), existing = {};
+  slotSnap.forEach(d => existing[d.id] = d.data());
+  const wanted = new Set();
+  Object.entries(SCHEDULE).forEach(([code, times]) => {
+    batch.set(doc(fb.db, 'days', code), days[code] ? { day_name: DAYS[code] } : { day_name: DAYS[code], event_date: null, active: true }, { merge: true });
+    times.forEach(([a, b]) => {
+      const id = slotId(code, a); wanted.add(id);
+      if (!existing[id]) batch.set(doc(fb.db, 'slots', id), { day_code: code, start_time: a, end_time: b, capacity: 12, booked: 0, active: true });
+    });
+  });
+  Object.entries(existing).forEach(([id, s]) => { if (!wanted.has(id) && s.active !== false) batch.update(doc(fb.db, 'slots', id), { active: false }); });
+  try { await batch.commit(); toast('Weekly schedule updated'); return true; }
+  catch (e) { console.error('Schedule update failed', e); return false; }
 }
 
 function render() {
@@ -100,7 +125,7 @@ function filtered() {
   const q = $('#search').value.trim().toLowerCase(), day = $('#f-day').value;
   return bookings.filter(b => (!statusFilter || b.booking_status === statusFilter)
     && (!day || slots.find(s => s.id === b.slot_id)?.day_code === day)
-    && (!q || String(b.customer_name).toLowerCase().includes(q) || String(b.phone).replace(/\s/g, '').includes(q.replace(/\s/g, ''))));
+    && (!q || String(b.customer_name).toLowerCase().includes(q) || String(b.phone).replace(/\s/g, '').includes(q.replace(/\s/g, '')) || String(b.customer_email || '').toLowerCase().includes(q)));
 }
 
 function renderBookings() {
@@ -108,16 +133,16 @@ function renderBookings() {
   $('#result-count').textContent = `${list.length} booking${list.length === 1 ? '' : 's'}`;
   $('#rows').innerHTML = list.map(b => {
     const s = slots.find(x => x.id === b.slot_id), st = b.booking_status;
-    const wa = waLink(b.phone, st === 'confirmed' ? `Hi ${b.customer_name}, your Artopia Christmas workshop booking is confirmed. See you soon!` : `Hi ${b.customer_name}, this is Artopia about your Christmas workshop booking.`);
+    const mail = mailLink(b);
     return `<tr>
-      <td data-label="Customer"><b>${esc(b.customer_name)}</b><small>${esc(b.phone)}</small></td>
+      <td data-label="Customer"><b>${esc(b.customer_name)}</b><small>${esc(b.phone)}</small>${b.customer_email ? `<small>${esc(b.customer_email)}</small>` : ''}</td>
       <td data-label="Slot">${esc(slotName(s))}</td>
       <td data-label="Design">${esc(DESIGNS[b.product_id] || b.product_id)}</td>
       <td data-label="People">${seats(b)}</td>
       <td data-label="Paid now">${egp(paid(b))}<small>${planText(b)}${due(b) ? `, ${egp(due(b))} at the door` : ''}</small></td>
       <td data-label="Booked on">${esc(created(b))}</td>
       <td data-label="Status"><span class="pill pill-${esc(st)}">${esc(STATUS[st] || st)}</span></td>
-      <td class="row-actions"><button class="btn btn-ghost btn-sm" data-receipt="${esc(b.id)}">Receipt</button>${wa ? `<a class="btn btn-ghost btn-sm" href="${esc(wa)}" target="_blank" rel="noreferrer">WhatsApp</a>` : ''}${st !== 'confirmed' ? `<button class="btn btn-primary btn-sm" data-set="confirmed" data-id="${esc(b.id)}">Confirm</button>` : ''}${st !== 'cancelled' ? `<button class="btn btn-danger btn-sm" data-set="cancelled" data-id="${esc(b.id)}">Cancel</button>` : ''}</td>
+      <td class="row-actions"><button class="btn btn-ghost btn-sm" data-receipt="${esc(b.id)}">Receipt</button>${mail ? `<a class="btn btn-ghost btn-sm" href="${esc(mail)}">Email</a>` : ''}${st !== 'confirmed' ? `<button class="btn btn-primary btn-sm" data-set="confirmed" data-id="${esc(b.id)}">Confirm</button>` : ''}${st !== 'cancelled' ? `<button class="btn btn-danger btn-sm" data-set="cancelled" data-id="${esc(b.id)}">Cancel</button>` : ''}</td>
     </tr>`;
   }).join('') || `<tr class="empty-row"><td colspan="8"><p class="empty">${bookings.length ? 'No bookings match these filters.' : 'No bookings yet. They will appear here as soon as customers book.'}</p></td></tr>`;
   bindActions($('#view-bookings'));
@@ -201,17 +226,17 @@ $$('[data-status-filter]').forEach(c => c.onclick = () => setStatusFilter(c.data
 $('#search').oninput = renderBookings; $('#f-day').onchange = renderBookings;
 
 $('#export').onclick = () => {
-  const head = ['Name', 'Phone', 'Day', 'Date', 'Time', 'Design', 'People', 'Total EGP', 'Paid now EGP', 'Due at door EGP', 'Payment', 'Status', 'Booked on'];
-  const rows = filtered().map(b => { const s = slots.find(x => x.id === b.slot_id) || {}; return [b.customer_name, b.phone, DAYS[s.day_code] || '', days[s.day_code]?.event_date || '', s.start_time ? slotTime(s) : '', DESIGNS[b.product_id] || b.product_id, seats(b), b.total_amount, paid(b), due(b), planText(b), STATUS[b.booking_status] || b.booking_status, created(b)]; });
+  const head = ['Name', 'Phone', 'Email', 'Day', 'Date', 'Time', 'Design', 'People', 'Total EGP', 'Paid now EGP', 'Due at door EGP', 'Payment', 'Status', 'Booked on'];
+  const rows = filtered().map(b => { const s = slots.find(x => x.id === b.slot_id) || {}; return [b.customer_name, b.phone, b.customer_email || '', DAYS[s.day_code] || '', days[s.day_code]?.event_date || '', s.start_time ? slotTime(s) : '', DESIGNS[b.product_id] || b.product_id, seats(b), b.total_amount, paid(b), due(b), planText(b), STATUS[b.booking_status] || b.booking_status, created(b)]; });
   const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `artopia-bookings-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
 };
 
 function startDemo() {
-  days = { thu: { day_name: 'Thursday', event_date: '2026-12-17', active: true }, fri: { day_name: 'Friday', event_date: '2026-12-18', active: true }, sat: { day_name: 'Saturday', event_date: null, active: true } };
-  slots = [['thu', '20:00', '22:00'], ['fri', '16:00', '18:00'], ['fri', '19:00', '21:00'], ['fri', '21:00', '23:00'], ['sat', '16:00', '18:00'], ['sat', '19:00', '21:00'], ['sat', '21:00', '23:00']].map(([d, a, b]) => ({ id: `${d}-${a.slice(0, 2)}`, day_code: d, start_time: a, end_time: b, capacity: 12, booked: 0, active: true }));
+  days = Object.fromEntries(Object.keys(DAYS).map(d => [d, { day_name: DAYS[d], event_date: null, active: true }]));
+  slots = Object.entries(SCHEDULE).flatMap(([d, times]) => times.map(([a, b]) => ({ id: slotId(d, a), day_code: d, start_time: a, end_time: b, capacity: 12, booked: 0, active: true })));
   const names = ['Mariam Adel', 'Nour Hassan', 'Salma Youssef', 'Omar Khaled', 'Farida Samir', 'Hana Mostafa', 'Youssef Ali'];
-  bookings = names.map((n, i) => { const p = (i % 3) + 1; return { id: 'demo' + i, customer_name: n, phone: '0100' + (1234560 + i), product_id: Object.keys(DESIGNS)[i % 3], slot_id: slots[i % 7].id, participants: p, total_amount: 680 * p, payment_plan: i % 2 ? 'full' : 'deposit', deposit_amount: (i % 2 ? 680 : 340) * p, balance_amount: (i % 2 ? 0 : 340) * p, booking_status: ['pending', 'confirmed', 'confirmed', 'pending', 'cancelled', 'confirmed', 'pending'][i], created_at: new Date(Date.now() - i * 3600e3 * 5) }; });
+  bookings = names.map((n, i) => { const p = (i % 3) + 1; return { id: 'demo' + i, customer_name: n, phone: '0100' + (1234560 + i), customer_email: n.split(' ')[0].toLowerCase() + '@example.com', product_id: Object.keys(DESIGNS)[i % 3], slot_id: slots[(i * 2) % slots.length].id, participants: p, total_amount: 680 * p, payment_plan: i % 2 ? 'full' : 'deposit', deposit_amount: (i % 2 ? 680 : 340) * p, balance_amount: (i % 2 ? 0 : 340) * p, booking_status: ['pending', 'confirmed', 'confirmed', 'pending', 'cancelled', 'confirmed', 'pending'][i], created_at: new Date(Date.now() - i * 3600e3 * 5) }; });
   $('#who').textContent = 'demo@artopia'; render(); show('app');
 }
 
