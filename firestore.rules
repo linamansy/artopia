@@ -1,0 +1,77 @@
+rules_version = '2';
+// Artopia booking rules: anyone can read the schedule and create a booking that
+// fits in its slot; only owners (a document in /admins named after their user ID)
+// can read bookings and receipts or change anything else.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function bookingPath(id) { return /databases/$(database)/documents/bookings/$(id); }
+    function slotPath(id) { return /databases/$(database)/documents/slots/$(id); }
+
+    match /admins/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /days/{day} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /slots/{slot} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if (isAdmin()
+          && request.resource.data.capacity is int
+          && request.resource.data.booked is int
+          && request.resource.data.booked >= 0
+          && request.resource.data.capacity >= request.resource.data.booked)
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['booked', 'last_booking'])
+          && request.resource.data.last_booking is string
+          && !exists(bookingPath(request.resource.data.last_booking))
+          && existsAfter(bookingPath(request.resource.data.last_booking))
+          && getAfter(bookingPath(request.resource.data.last_booking)).data.slot_id == slot
+          && request.resource.data.booked == resource.data.booked + getAfter(bookingPath(request.resource.data.last_booking)).data.participants
+          && request.resource.data.booked <= resource.data.capacity
+          && resource.data.active == true
+          && get(/databases/$(database)/documents/days/$(resource.data.day_code)).data.active == true
+        );
+    }
+
+    match /bookings/{id} {
+      allow read, update, delete: if isAdmin();
+      allow create: if request.resource.data.keys().hasOnly(['customer_name', 'phone', 'product_id', 'slot_id', 'participants', 'total_amount', 'deposit_amount', 'balance_amount', 'booking_status', 'payment_status', 'created_at'])
+        && request.resource.data.keys().hasAll(['customer_name', 'phone', 'product_id', 'slot_id', 'participants', 'total_amount', 'deposit_amount', 'balance_amount', 'booking_status', 'payment_status', 'created_at'])
+        && request.resource.data.customer_name is string && request.resource.data.customer_name.size() >= 1 && request.resource.data.customer_name.size() <= 100
+        && request.resource.data.phone is string && request.resource.data.phone.size() >= 3 && request.resource.data.phone.size() <= 25
+        && request.resource.data.product_id in ['tree', 'snowman', 'lantern-tree']
+        && request.resource.data.participants is int && request.resource.data.participants >= 1 && request.resource.data.participants <= 6
+        && request.resource.data.total_amount == 680 * request.resource.data.participants
+        && request.resource.data.deposit_amount == 340 * request.resource.data.participants
+        && request.resource.data.balance_amount == 340 * request.resource.data.participants
+        && request.resource.data.booking_status == 'pending'
+        && request.resource.data.payment_status == 'pending'
+        && request.resource.data.created_at == request.time
+        && request.resource.data.slot_id is string
+        && exists(slotPath(request.resource.data.slot_id))
+        && getAfter(slotPath(request.resource.data.slot_id)).data.last_booking == id
+        && getAfter(slotPath(request.resource.data.slot_id)).data.booked == get(slotPath(request.resource.data.slot_id)).data.booked + request.resource.data.participants
+        && existsAfter(/databases/$(database)/documents/receipts/$(id));
+    }
+
+    match /receipts/{id} {
+      allow read, delete: if isAdmin();
+      allow create: if request.resource.data.keys().hasOnly(['data', 'created_at'])
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 1000000
+        && request.resource.data.data.matches('^data:image/(jpeg|png|webp);base64,.*')
+        && request.resource.data.created_at == request.time
+        && !exists(bookingPath(id))
+        && existsAfter(bookingPath(id));
+      allow update: if false;
+    }
+  }
+}
