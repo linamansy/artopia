@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#5a0d1b">
+  <title>Artopia Owner Dashboard</title>
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="admin.css?v=20261209c">
+</head>
+<body>
+  <div id="loading" class="center-screen"><div class="spinner" aria-label="Loading"></div></div>
+
+  <main id="login" class="center-screen" hidden>
+    <form id="login-form" class="login-card">
+      <img src="assets/artopia-logo.png" alt="Artopia" class="login-logo" width="640" height="525">
+      <h1>Owner dashboard</h1>
+      <p class="muted">Sign in with your Artopia owner email and password.</p>
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <p id="login-error" class="error" hidden></p>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+      <a class="muted small" href="/">Back to the website</a>
+    </form>
+  </main>
+
+  <div id="app" class="shell" hidden>
+    <aside class="sidebar">
+      <a href="/" class="side-logo" aria-label="Artopia website"><img src="assets/artopia-logo-light.png" alt="Artopia" width="640" height="525"></a>
+      <nav class="side-nav" aria-label="Dashboard sections">
+        <button data-view="overview" class="active">Overview</button>
+        <button data-view="bookings">Bookings <span class="badge" id="pending-badge" hidden></span></button>
+        <button data-view="schedule">Schedule</button>
+      </nav>
+      <div class="side-foot">
+        <span id="who" class="small"></span>
+        <button id="logout" class="link-light">Sign out</button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="view-title">Overview</h1>
+          <p class="muted small" id="updated"></p>
+        </div>
+        <div class="top-actions">
+          <a class="btn btn-ghost" href="/" target="_blank" rel="noreferrer">View site</a>
+          <button class="btn btn-ghost" id="refresh">Refresh</button>
+        </div>
+      </header>
+
+      <section id="view-overview" class="view">
+        <div class="kpis" id="kpis"></div>
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><h2>Seats by time slot</h2></div>
+            <div id="slot-bars"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>Waiting for review</h2><button class="link" data-goto="bookings" data-filter="pending">See all</button></div>
+            <div id="pending-list"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Designs chosen</h2></div>
+          <div id="design-bars" class="design-bars"></div>
+        </div>
+      </section>
+
+      <section id="view-bookings" class="view" hidden>
+        <div class="toolbar">
+          <input id="search" type="search" placeholder="Search name or phone" aria-label="Search bookings">
+          <select id="f-day" aria-label="Filter by day"><option value="">All days</option><option value="thu">Thursday</option><option value="fri">Friday</option><option value="sat">Saturday</option></select>
+          <div class="chips" role="group" aria-label="Filter by status">
+            <button data-status-filter="" class="chip active">All</button>
+            <button data-status-filter="pending" class="chip">Waiting</button>
+            <button data-status-filter="confirmed" class="chip">Confirmed</button>
+            <button data-status-filter="cancelled" class="chip">Cancelled</button>
+          </div>
+          <button class="btn btn-ghost" id="export">Export CSV</button>
+        </div>
+        <p class="muted small" id="result-count"></p>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Customer</th><th>Slot</th><th>Design</th><th>People</th><th>Paid now</th><th>Booked on</th><th>Status</th><th></th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="view-schedule" class="view" hidden>
+        <p class="muted">Set the calendar date for each workshop day, open or close a day or a time slot, and change how many seats each slot has. Closed slots disappear from the booking form.</p>
+        <div id="schedule"></div>
+      </section>
+    </div>
+
+    <nav class="bottom-nav" aria-label="Dashboard sections">
+      <button data-view="overview" class="active">Overview</button>
+      <button data-view="bookings">Bookings</button>
+      <button data-view="schedule">Schedule</button>
+    </nav>
+  </div>
+
+  <div id="lightbox" class="lightbox" hidden><img alt="InstaPay receipt"><button class="btn btn-ghost-light" id="lightbox-close">Close</button></div>
+  <div id="toast" class="toast" role="status"></div>
+
+  <script>window.ARTOPIA_CONFIG = {
+    firebase: { apiKey: "AIzaSyBVGtdRXwZU6NOIT2l0SoPoLWYr1P3JOUE", authDomain: "artopia-workshops.firebaseapp.com", projectId: "artopia-workshops", appId: "1:89251297452:web:88c1047693bf7609cd0709" }
+  };</script>
+  <script type="module" src="admin.js?v=20261209c"></script>
+</body>
+</html>

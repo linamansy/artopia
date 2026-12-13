@@ -1,0 +1,218 @@
+// Artopia owner dashboard: overview, bookings and schedule, backed by Firestore.
+const V = '13.4.0', BASE = `https://www.gstatic.com/firebasejs/${V}/`;
+const DEMO = new URLSearchParams(location.search).has('demo') && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const DAYS = { thu: 'Thursday', fri: 'Friday', sat: 'Saturday' }, DAY_ORDER = { thu: 1, fri: 2, sat: 3 };
+const DESIGNS = { tree: 'Tree on Canvas', snowman: 'Snowman on Canvas', 'lantern-tree': 'Lantern Tree on Canvas' };
+const STATUS = { pending: 'Waiting', confirmed: 'Confirmed', cancelled: 'Cancelled' };
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const egp = n => `${Number(n || 0).toLocaleString('en-US')} EGP`;
+const seats = b => Number(b.participants) || 1;
+const paid = b => Number(b.deposit_amount ?? 340 * seats(b));
+const due = b => Number(b.balance_amount ?? (Number(b.total_amount || 680 * seats(b)) - paid(b)));
+const planText = b => (b.payment_plan === 'full' || (paid(b) && !due(b))) ? 'Paid in full' : '50% deposit';
+const t12 = t => { const [h, m] = String(t || '0:0').split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')}`; };
+const slotTime = s => `${t12(s.start_time)} to ${t12(s.end_time)} PM`;
+const dateText = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+const created = b => { const d = b.created_at?.toDate ? b.created_at.toDate() : b.created_at ? new Date(b.created_at) : null; return d ? d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
+const waLink = (phone, text) => { let d = String(phone || '').replace(/\D/g, ''); if (d.startsWith('0')) d = '20' + d.slice(1); return d.length >= 10 ? `https://wa.me/${d}?text=${encodeURIComponent(text)}` : ''; };
+
+let fb = null, days = {}, slots = [], bookings = [], view = 'overview', statusFilter = '';
+
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3200); }
+function show(id) { ['loading', 'login', 'app'].forEach(x => $('#' + x).hidden = x !== id); }
+
+async function init() {
+  if (DEMO) return startDemo();
+  try {
+    const [appM, fsM, authM] = await Promise.all([import(BASE + 'firebase-app.js'), import(BASE + 'firebase-firestore.js'), import(BASE + 'firebase-auth.js')]);
+    const app = appM.initializeApp(window.ARTOPIA_CONFIG.firebase);
+    fb = { db: fsM.getFirestore(app), auth: authM.getAuth(app), fs: fsM, au: authM };
+    authM.onAuthStateChanged(fb.auth, async user => {
+      if (!user) return show('login');
+      $('#who').textContent = user.email || '';
+      try { await load(); show('app'); }
+      catch (e) { console.error(e); await authM.signOut(fb.auth); loginError(e.code === 'permission-denied' ? 'This account does not have owner access.' : e.message); }
+    });
+  } catch (e) { console.error(e); show('login'); loginError('Could not reach the booking service. Check your connection and reload.'); }
+}
+
+function loginError(msg) { const el = $('#login-error'); el.textContent = msg; el.hidden = !msg; }
+
+$('#login-form').addEventListener('submit', async e => {
+  e.preventDefault(); loginError('');
+  const f = new FormData(e.currentTarget), btn = e.currentTarget.querySelector('button');
+  btn.disabled = true; btn.textContent = 'Signing in';
+  try { await fb.au.signInWithEmailAndPassword(fb.auth, String(f.get('email')).trim(), String(f.get('password'))); }
+  catch (err) { loginError(/invalid|wrong|not-found|credential/.test(err.code || '') ? 'Email or password is not correct.' : err.message); }
+  btn.disabled = false; btn.textContent = 'Sign in';
+});
+$('#logout').onclick = async () => { if (DEMO) return location.reload(); await fb.au.signOut(fb.auth); };
+$('#refresh').onclick = async () => { await load(); toast('Updated'); };
+
+async function load() {
+  if (DEMO) { render(); return; }
+  const { collection, getDocs, query, orderBy } = fb.fs;
+  const [daySnap, slotSnap, bookSnap] = await Promise.all([
+    getDocs(collection(fb.db, 'days')), getDocs(collection(fb.db, 'slots')),
+    getDocs(query(collection(fb.db, 'bookings'), orderBy('created_at', 'desc')))]);
+  days = {}; daySnap.forEach(d => days[d.id] = d.data());
+  slots = slotSnap.docs.map(d => ({ ...d.data(), id: d.id, booked: Number(d.data().booked) || 0 }))
+    .sort((a, b) => (DAY_ORDER[a.day_code] || 9) - (DAY_ORDER[b.day_code] || 9) || String(a.start_time).localeCompare(String(b.start_time)));
+  bookings = bookSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+  render();
+}
+
+function render() {
+  $('#updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' });
+  const pending = bookings.filter(b => b.booking_status === 'pending').length;
+  $('#pending-badge').textContent = pending; $('#pending-badge').hidden = !pending;
+  renderOverview(); renderBookings(); renderSchedule();
+}
+
+function slotName(s) { return s ? `${DAYS[s.day_code] || s.day_code}${days[s.day_code]?.event_date ? ' ' + dateText(days[s.day_code].event_date) : ''}, ${slotTime(s)}` : 'Unknown slot'; }
+
+function renderOverview() {
+  const live = bookings.filter(b => b.booking_status !== 'cancelled'), conf = bookings.filter(b => b.booking_status === 'confirmed');
+  const pend = bookings.filter(b => b.booking_status === 'pending');
+  const openSlots = slots.filter(s => s.active !== false && days[s.day_code]?.active !== false);
+  const cap = openSlots.reduce((n, s) => n + (Number(s.capacity) || 0), 0), filled = live.reduce((n, b) => n + seats(b), 0);
+  const kpi = (label, value, note) => `<div class="kpi"><span>${label}</span><b>${value}</b>${note ? `<small>${note}</small>` : ''}</div>`;
+  $('#kpis').innerHTML =
+    kpi('Bookings', live.length, `${filled} guests`) +
+    kpi('Waiting for review', pend.length, pend.length ? 'Check receipts' : 'All reviewed') +
+    kpi('Seats filled', `${cap ? Math.round(filled / cap * 100) : 0}%`, `${filled} of ${cap}`) +
+    kpi('Paid by InstaPay (confirmed)', egp(conf.reduce((n, b) => n + paid(b), 0)), `${egp(pend.reduce((n, b) => n + paid(b), 0))} waiting`) +
+    kpi('To collect at the door', egp(conf.reduce((n, b) => n + due(b), 0)), 'From confirmed guests') +
+    kpi('Expected revenue', egp(live.reduce((n, b) => n + Number(b.total_amount || 680 * seats(b)), 0)), 'Not cancelled');
+  $('#slot-bars').innerHTML = slots.map(s => {
+    const taken = live.filter(b => b.slot_id === s.id).reduce((n, b) => n + seats(b), 0), c = Number(s.capacity) || 0, pct = c ? Math.min(100, taken / c * 100) : 0;
+    const closed = s.active === false || days[s.day_code]?.active === false;
+    return `<div class="bar-row${closed ? ' closed' : ''}"><div class="bar-label"><span>${esc(slotName(s))}</span><b>${taken} / ${c}${closed ? ' (closed)' : ''}</b></div><div class="bar"><i style="width:${pct}%" class="${pct >= 100 ? 'full' : pct >= 75 ? 'high' : ''}"></i></div></div>`;
+  }).join('') || '<p class="empty">No time slots yet. Add them in Schedule.</p>';
+  $('#pending-list').innerHTML = pend.slice(0, 6).map(b => `<div class="mini-row"><div><b>${esc(b.customer_name)}</b><small>${esc(slotName(slots.find(s => s.id === b.slot_id)))} · ${seats(b)} ${seats(b) > 1 ? 'people' : 'person'}</small></div><div class="mini-actions"><button class="btn btn-ghost btn-sm" data-receipt="${esc(b.id)}">Receipt</button><button class="btn btn-primary btn-sm" data-set="confirmed" data-id="${esc(b.id)}">Confirm</button></div></div>`).join('') || '<p class="empty">Nothing waiting. New bookings appear here.</p>';
+  const byDesign = Object.keys(DESIGNS).map(k => [k, live.filter(b => b.product_id === k).reduce((n, b) => n + seats(b), 0)]), max = Math.max(1, ...byDesign.map(x => x[1]));
+  $('#design-bars').innerHTML = byDesign.map(([k, n]) => `<div class="bar-row"><div class="bar-label"><span>${DESIGNS[k]}</span><b>${n}</b></div><div class="bar"><i style="width:${n / max * 100}%"></i></div></div>`).join('');
+  bindActions($('#view-overview'));
+}
+
+function filtered() {
+  const q = $('#search').value.trim().toLowerCase(), day = $('#f-day').value;
+  return bookings.filter(b => (!statusFilter || b.booking_status === statusFilter)
+    && (!day || slots.find(s => s.id === b.slot_id)?.day_code === day)
+    && (!q || String(b.customer_name).toLowerCase().includes(q) || String(b.phone).replace(/\s/g, '').includes(q.replace(/\s/g, ''))));
+}
+
+function renderBookings() {
+  const list = filtered();
+  $('#result-count').textContent = `${list.length} booking${list.length === 1 ? '' : 's'}`;
+  $('#rows').innerHTML = list.map(b => {
+    const s = slots.find(x => x.id === b.slot_id), st = b.booking_status;
+    const wa = waLink(b.phone, st === 'confirmed' ? `Hi ${b.customer_name}, your Artopia Christmas workshop booking is confirmed. See you soon!` : `Hi ${b.customer_name}, this is Artopia about your Christmas workshop booking.`);
+    return `<tr>
+      <td data-label="Customer"><b>${esc(b.customer_name)}</b><small>${esc(b.phone)}</small></td>
+      <td data-label="Slot">${esc(slotName(s))}</td>
+      <td data-label="Design">${esc(DESIGNS[b.product_id] || b.product_id)}</td>
+      <td data-label="People">${seats(b)}</td>
+      <td data-label="Paid now">${egp(paid(b))}<small>${planText(b)}${due(b) ? `, ${egp(due(b))} at the door` : ''}</small></td>
+      <td data-label="Booked on">${esc(created(b))}</td>
+      <td data-label="Status"><span class="pill pill-${esc(st)}">${esc(STATUS[st] || st)}</span></td>
+      <td class="row-actions"><button class="btn btn-ghost btn-sm" data-receipt="${esc(b.id)}">Receipt</button>${wa ? `<a class="btn btn-ghost btn-sm" href="${esc(wa)}" target="_blank" rel="noreferrer">WhatsApp</a>` : ''}${st !== 'confirmed' ? `<button class="btn btn-primary btn-sm" data-set="confirmed" data-id="${esc(b.id)}">Confirm</button>` : ''}${st !== 'cancelled' ? `<button class="btn btn-danger btn-sm" data-set="cancelled" data-id="${esc(b.id)}">Cancel</button>` : ''}</td>
+    </tr>`;
+  }).join('') || `<tr class="empty-row"><td colspan="8"><p class="empty">${bookings.length ? 'No bookings match these filters.' : 'No bookings yet. They will appear here as soon as customers book.'}</p></td></tr>`;
+  bindActions($('#view-bookings'));
+}
+
+function renderSchedule() {
+  $('#schedule').innerHTML = Object.keys(DAYS).map(code => {
+    const d = days[code] || {}, ds = slots.filter(s => s.day_code === code), open = d.active !== false;
+    return `<div class="panel day-panel">
+      <div class="panel-head"><h2>${DAYS[code]}</h2>
+        <label class="switch"><input type="checkbox" data-day-active="${code}" ${open ? 'checked' : ''}><span></span>${open ? 'Open' : 'Closed'}</label></div>
+      <form class="inline-form" data-day-date="${code}"><label>Date<input type="date" name="d" value="${esc(d.event_date || '')}"></label><button class="btn btn-ghost btn-sm" type="submit">Save date</button></form>
+      <div class="slot-list">${ds.map(s => `<div class="slot-row">
+        <div><b>${slotTime(s)}</b><small>${s.booked} booked</small></div>
+        <form class="inline-form" data-cap="${esc(s.id)}"><label>Seats<input type="number" name="c" min="${s.booked}" value="${Number(s.capacity) || 0}" required></label><button class="btn btn-ghost btn-sm" type="submit">Save</button></form>
+        <label class="switch"><input type="checkbox" data-slot-active="${esc(s.id)}" ${s.active !== false ? 'checked' : ''}><span></span>${s.active !== false ? 'Open' : 'Closed'}</label>
+      </div>`).join('') || '<p class="empty">No time slots for this day.</p>'}</div>
+    </div>`;
+  }).join('');
+  $$('[data-day-date]').forEach(f => f.onsubmit = e => { e.preventDefault(); write(() => fb.fs.setDoc(fb.fs.doc(fb.db, 'days', f.dataset.dayDate), { event_date: new FormData(f).get('d') || null }, { merge: true }), 'Date saved'); });
+  $$('[data-day-active]').forEach(i => i.onchange = () => write(() => fb.fs.setDoc(fb.fs.doc(fb.db, 'days', i.dataset.dayActive), { active: i.checked }, { merge: true }), i.checked ? 'Day opened' : 'Day closed'));
+  $$('[data-slot-active]').forEach(i => i.onchange = () => write(() => fb.fs.updateDoc(fb.fs.doc(fb.db, 'slots', i.dataset.slotActive), { active: i.checked }), i.checked ? 'Time slot opened' : 'Time slot closed'));
+  $$('[data-cap]').forEach(f => f.onsubmit = e => {
+    e.preventDefault(); const c = Number(new FormData(f).get('c'));
+    write(() => fb.fs.runTransaction(fb.db, async tx => { const ref = fb.fs.doc(fb.db, 'slots', f.dataset.cap), snap = await tx.get(ref); if (c < (Number(snap.data()?.booked) || 0)) throw new Error('Seats cannot be lower than the number already booked.'); tx.update(ref, { capacity: c }); }), 'Seats saved');
+  });
+}
+
+async function write(fn, msg) {
+  if (DEMO) { toast(msg + ' (demo)'); return; }
+  try { await fn(); toast(msg); } catch (e) { toast(e.message); }
+  await load();
+}
+
+function bindActions(root) {
+  root.querySelectorAll('[data-receipt]').forEach(b => b.onclick = () => openReceipt(b.dataset.receipt));
+  root.querySelectorAll('[data-set]').forEach(b => b.onclick = async () => {
+    const status = b.dataset.set;
+    if (status === 'cancelled' && !b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again'; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Cancel'; } }, 4000); return; }
+    b.disabled = true;
+    await write(() => setStatus(b.dataset.id, status), status === 'confirmed' ? 'Booking confirmed' : 'Booking cancelled');
+  });
+}
+
+async function setStatus(id, status) {
+  const { runTransaction, doc, serverTimestamp } = fb.fs;
+  await runTransaction(fb.db, async tx => {
+    const bRef = doc(fb.db, 'bookings', id), bSnap = await tx.get(bRef);
+    if (!bSnap.exists()) throw new Error('Booking not found');
+    const b = bSnap.data(), n = seats(b), sRef = doc(fb.db, 'slots', b.slot_id), sSnap = await tx.get(sRef), slot = sSnap.data() || {}, booked = Number(slot.booked) || 0;
+    const wasLive = b.booking_status !== 'cancelled', isLive = status !== 'cancelled'; let next = booked;
+    if (wasLive && !isLive) next = Math.max(0, booked - n);
+    if (!wasLive && isLive) { if (booked + n > (Number(slot.capacity) || 0)) throw new Error('No seats left in this time slot.'); next = booked + n; }
+    if (sSnap.exists() && next !== booked) tx.update(sRef, { booked: next });
+    tx.update(bRef, { booking_status: status, payment_status: status, payment_confirmed_at: status === 'confirmed' ? serverTimestamp() : null });
+  });
+}
+
+async function openReceipt(id) {
+  try {
+    let src = '';
+    if (DEMO) src = 'assets/artopia-share.jpg';
+    else { const snap = await fb.fs.getDoc(fb.fs.doc(fb.db, 'receipts', id)); if (!snap.exists()) return toast('No receipt found for this booking.'); src = snap.data().data; }
+    const lb = $('#lightbox'); lb.querySelector('img').src = src; lb.hidden = false;
+  } catch (e) { toast(e.message); }
+}
+$('#lightbox').onclick = e => { if (e.target.tagName !== 'IMG') $('#lightbox').hidden = true; };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#lightbox').hidden = true; });
+
+function go(v) {
+  view = v;
+  $$('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  ['overview', 'bookings', 'schedule'].forEach(x => $('#view-' + x).hidden = x !== v);
+  $('#view-title').textContent = { overview: 'Overview', bookings: 'Bookings', schedule: 'Schedule' }[v];
+  scrollTo({ top: 0 });
+}
+$$('[data-view]').forEach(b => b.onclick = () => go(b.dataset.view));
+document.addEventListener('click', e => { const g = e.target.closest('[data-goto]'); if (!g) return; setStatusFilter(g.dataset.filter || ''); go(g.dataset.goto); });
+function setStatusFilter(v) { statusFilter = v; $$('[data-status-filter]').forEach(c => c.classList.toggle('active', c.dataset.statusFilter === v)); renderBookings(); }
+$$('[data-status-filter]').forEach(c => c.onclick = () => setStatusFilter(c.dataset.statusFilter));
+$('#search').oninput = renderBookings; $('#f-day').onchange = renderBookings;
+
+$('#export').onclick = () => {
+  const head = ['Name', 'Phone', 'Day', 'Date', 'Time', 'Design', 'People', 'Total EGP', 'Paid now EGP', 'Due at door EGP', 'Payment', 'Status', 'Booked on'];
+  const rows = filtered().map(b => { const s = slots.find(x => x.id === b.slot_id) || {}; return [b.customer_name, b.phone, DAYS[s.day_code] || '', days[s.day_code]?.event_date || '', s.start_time ? slotTime(s) : '', DESIGNS[b.product_id] || b.product_id, seats(b), b.total_amount, paid(b), due(b), planText(b), STATUS[b.booking_status] || b.booking_status, created(b)]; });
+  const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `artopia-bookings-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+};
+
+function startDemo() {
+  days = { thu: { day_name: 'Thursday', event_date: '2026-12-17', active: true }, fri: { day_name: 'Friday', event_date: '2026-12-18', active: true }, sat: { day_name: 'Saturday', event_date: null, active: true } };
+  slots = [['thu', '20:00', '22:00'], ['fri', '16:00', '18:00'], ['fri', '19:00', '21:00'], ['fri', '21:00', '23:00'], ['sat', '16:00', '18:00'], ['sat', '19:00', '21:00'], ['sat', '21:00', '23:00']].map(([d, a, b]) => ({ id: `${d}-${a.slice(0, 2)}`, day_code: d, start_time: a, end_time: b, capacity: 12, booked: 0, active: true }));
+  const names = ['Mariam Adel', 'Nour Hassan', 'Salma Youssef', 'Omar Khaled', 'Farida Samir', 'Hana Mostafa', 'Youssef Ali'];
+  bookings = names.map((n, i) => { const p = (i % 3) + 1; return { id: 'demo' + i, customer_name: n, phone: '0100' + (1234560 + i), product_id: Object.keys(DESIGNS)[i % 3], slot_id: slots[i % 7].id, participants: p, total_amount: 680 * p, payment_plan: i % 2 ? 'full' : 'deposit', deposit_amount: (i % 2 ? 680 : 340) * p, balance_amount: (i % 2 ? 0 : 340) * p, booking_status: ['pending', 'confirmed', 'confirmed', 'pending', 'cancelled', 'confirmed', 'pending'][i], created_at: new Date(Date.now() - i * 3600e3 * 5) }; });
+  $('#who').textContent = 'demo@artopia'; render(); show('app');
+}
+
+init();
