@@ -101,17 +101,17 @@ function renderOverview() {
   const live = bookings.filter(b => b.booking_status !== 'cancelled'), conf = bookings.filter(b => b.booking_status === 'confirmed');
   const pend = bookings.filter(b => b.booking_status === 'pending');
   const openSlots = slots.filter(s => s.active !== false && days[s.day_code]?.active !== false);
-  const cap = openSlots.reduce((n, s) => n + (Number(s.capacity) || 0), 0), filled = live.reduce((n, b) => n + seats(b), 0);
+  const cap = openSlots.reduce((n, s) => n + (Number(s.capacity) || 0), 0), filled = openSlots.reduce((n, s) => n + s.booked, 0);
   const kpi = (label, value, note) => `<div class="kpi"><span>${label}</span><b>${value}</b>${note ? `<small>${note}</small>` : ''}</div>`;
   $('#kpis').innerHTML =
     kpi('Bookings', live.length, `${filled} guests`) +
     kpi('Waiting for review', pend.length, pend.length ? 'Check receipts' : 'All reviewed') +
-    kpi('Seats filled', `${cap ? Math.round(filled / cap * 100) : 0}%`, `${filled} of ${cap}`) +
+    kpi('Seats filled this week', `${cap ? Math.round(filled / cap * 100) : 0}%`, `${filled} of ${cap}`) +
     kpi('Paid by InstaPay (confirmed)', egp(conf.reduce((n, b) => n + paid(b), 0)), `${egp(pend.reduce((n, b) => n + paid(b), 0))} waiting`) +
     kpi('To collect at the door', egp(conf.reduce((n, b) => n + due(b), 0)), 'From confirmed guests') +
     kpi('Expected revenue', egp(live.reduce((n, b) => n + Number(b.total_amount || 680 * seats(b)), 0)), 'Not cancelled');
   $('#slot-bars').innerHTML = slots.map(s => {
-    const taken = live.filter(b => b.slot_id === s.id).reduce((n, b) => n + seats(b), 0), c = Number(s.capacity) || 0, pct = c ? Math.min(100, taken / c * 100) : 0;
+    const taken = s.booked, c = Number(s.capacity) || 0, pct = c ? Math.min(100, taken / c * 100) : 0;
     const closed = s.active === false || days[s.day_code]?.active === false;
     return `<div class="bar-row${closed ? ' closed' : ''}"><div class="bar-label"><span>${esc(slotName(s))}</span><b>${taken} / ${c}${closed ? ' (closed)' : ''}</b></div><div class="bar"><i style="width:${pct}%" class="${pct >= 100 ? 'full' : pct >= 75 ? 'high' : ''}"></i></div></div>`;
   }).join('') || '<p class="empty">No time slots yet. Add them in Schedule.</p>';
@@ -193,7 +193,10 @@ async function setStatus(id, status) {
     const bRef = doc(fb.db, 'bookings', id), bSnap = await tx.get(bRef);
     if (!bSnap.exists()) throw new Error('Booking not found');
     const b = bSnap.data(), n = seats(b), sRef = doc(fb.db, 'slots', b.slot_id), sSnap = await tx.get(sRef), slot = sSnap.data() || {}, booked = Number(slot.booked) || 0;
-    const wasLive = b.booking_status !== 'cancelled', isLive = status !== 'cancelled'; let next = booked;
+    // Seats are reset every Sunday night; a booking from an earlier week no longer counts against this week's seats.
+    const made = b.created_at?.toMillis ? b.created_at.toMillis() : 0, weekStart = slot.week_start?.toMillis ? slot.week_start.toMillis() : 0;
+    const thisWeek = !weekStart || made >= weekStart;
+    const wasLive = b.booking_status !== 'cancelled' && thisWeek, isLive = status !== 'cancelled' && thisWeek; let next = booked;
     if (wasLive && !isLive) next = Math.max(0, booked - n);
     if (!wasLive && isLive) { if (booked + n > (Number(slot.capacity) || 0)) throw new Error('No seats left in this time slot.'); next = booked + n; }
     if (sSnap.exists() && next !== booked) tx.update(sRef, { booked: next });

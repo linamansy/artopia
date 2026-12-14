@@ -5,6 +5,7 @@
  *   1. the owner an email with all the booking details and the InstaPay receipt attached;
  *   2. the customer an email with a copy of their booking (English and Arabic).
  * When the owner confirms a booking in the dashboard, the customer also gets a confirmation email.
+ * Every Sunday at 11 PM (Cairo) it resets all seat counts for the new week (resetWeek).
  *
  * It runs under the Google account of whoever sets it up. That account must be an owner of the
  * Firebase project, and the emails are sent from it (shown as "Artopia").
@@ -32,6 +33,7 @@ const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databas
 function setup() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('checkBookings').timeBased().everyMinutes(1).create();
+  ScriptApp.newTrigger('resetWeek').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(23).nearMinute(5).create();
   const props = PropertiesService.getScriptProperties();
   const now = new Date().toISOString();
   if (!props.getProperty('lastNew')) props.setProperty('lastNew', now);
@@ -40,6 +42,17 @@ function setup() {
   MailApp.sendEmail({ to: ownerEmail_(), name: SENDER_NAME, subject: 'Artopia booking emails are on',
     htmlBody: '<p>Booking emails are set up. From now on you get an email for every new booking, and customers get a copy of theirs.</p>' });
   Logger.log('Done. Emails go to ' + ownerEmail_());
+}
+
+/** Runs every Sunday night: every time slot gets all its seats back for the new week. */
+function resetWeek() {
+  const now = new Date().toISOString();
+  const list = api_(`${BASE}/slots?pageSize=300`) || {};
+  (list.documents || []).forEach(d => {
+    api_(`${d.name.replace(/^projects\/[^/]+\/databases\/\(default\)\/documents/, BASE)}?updateMask.fieldPaths=booked&updateMask.fieldPaths=week_start`,
+      { fields: { booked: { integerValue: '0' }, week_start: { timestampValue: now } } }, 'patch');
+  });
+  Logger.log('Seats reset for ' + (list.documents || []).length + ' time slots');
 }
 
 /** Runs every minute. */
@@ -152,9 +165,9 @@ function receipt_(id) {
   } catch (e) { console.error('Receipt not attached: ' + e); return null; }
 }
 
-function api_(url, payload) {
+function api_(url, payload, method) {
   const res = UrlFetchApp.fetch(url, {
-    method: payload ? 'post' : 'get', contentType: 'application/json', muteHttpExceptions: true,
+    method: method || (payload ? 'post' : 'get'), contentType: 'application/json', muteHttpExceptions: true,
     payload: payload ? JSON.stringify(payload) : undefined,
     headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'X-Goog-User-Project': PROJECT_ID }
   });
