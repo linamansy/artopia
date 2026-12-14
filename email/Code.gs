@@ -123,12 +123,10 @@ function ownerEmail_() { return OWNER_EMAIL || Session.getEffectiveUser().getEma
 
 function details_(b, lang) {
   const slot = getDoc_('slots/' + b.slot_id) || {};
-  const day = slot.day_code ? (getDoc_('days/' + slot.day_code) || {}) : {};
   const dayName = (DAYS[slot.day_code] || [slot.day_code || '', slot.day_code || ''])[lang];
-  const date = day.event_date ? ' ' + Utilities.formatDate(new Date(day.event_date + 'T12:00:00Z'), 'Africa/Cairo', 'd MMM yyyy') : '';
   return {
     design: (DESIGNS[b.product_id] || [b.product_id, b.product_id])[lang],
-    day: dayName + date,
+    day: dayName,
     time: slot.start_time ? `${t12_(slot.start_time)} to ${t12_(slot.end_time)}` : ''
   };
 }

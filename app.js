@@ -41,7 +41,7 @@ function toast(message){const el=$('#toast');el.textContent=message;el.classList
 function setLanguage(next){lang=next;localStorage.setItem('artopia-lang',lang);document.documentElement.lang=lang;document.documentElement.dir=lang==='ar'?'rtl':'ltr';document.body.classList.toggle('rtl',lang==='ar');$$('[data-i18n]').forEach(el=>{const value=copy[lang][el.dataset.i18n];if(value)el.innerHTML=value});$('#language').textContent=lang==='en'?'العربية':'English';setupWhatsApp();renderWorkshops()}
 const DAY_NAMES={mon:['Monday','الاثنين'],tue:['Tuesday','الثلاثاء'],wed:['Wednesday','الأربعاء'],thu:['Thursday','الخميس'],fri:['Friday','الجمعة'],sat:['Saturday','السبت'],sun:['Sunday','الأحد']};
 function dayLabel(code){const d=DAY_NAMES[code];return d?d[lang==='ar'?1:0]:code}
-function dateSep(v){const l=dateLabel(v);return l?' · '+l:''}
+function dateSep(){return ''} // weekly schedule: show day names only, no dates
 function dateLabel(value){if(!value)return '';const [y,m,d]=value.split('-').map(Number);return new Intl.DateTimeFormat(lang==='ar'?'ar-EG':'en',{day:'numeric',month:'short'}).format(new Date(y,m-1,d))}
 function timePart(value){const [rawHour,minute='00']=String(value).split(':');const hour=Number(rawHour),suffix=hour>=12?'PM':'AM',clock=hour%12||12;return `${clock}:${minute} ${suffix}`}
 function slotLabel(slot){return `${timePart(slot.start_time)} – ${timePart(slot.end_time)}`}
