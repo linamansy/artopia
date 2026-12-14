@@ -17,7 +17,8 @@ const paid = b => Number(b.deposit_amount ?? 340 * seats(b));
 const due = b => Number(b.balance_amount ?? (Number(b.total_amount || 680 * seats(b)) - paid(b)));
 const planText = b => (b.payment_plan === 'full' || (paid(b) && !due(b))) ? 'Paid in full' : '50% deposit';
 const t12 = t => { const [h, m] = String(t || '0:0').split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')}`; };
-const slotTime = s => `${t12(s.start_time)} to ${t12(s.end_time)} PM`;
+const ampm = t => Number(String(t || '0').split(':')[0]) >= 12 ? 'PM' : 'AM';
+const slotTime = s => ampm(s.start_time) === ampm(s.end_time) ? `${t12(s.start_time)} to ${t12(s.end_time)} ${ampm(s.end_time)}` : `${t12(s.start_time)} ${ampm(s.start_time)} to ${t12(s.end_time)} ${ampm(s.end_time)}`;
 const dateText = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
 const created = b => { const d = b.created_at?.toDate ? b.created_at.toDate() : b.created_at ? new Date(b.created_at) : null; return d ? d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
 const mailLink = (b) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.customer_email || '') ? `mailto:${b.customer_email}?subject=${encodeURIComponent('Your Artopia Christmas workshop booking')}` : '';
@@ -149,25 +150,56 @@ function renderBookings() {
 }
 
 function renderSchedule() {
+  const used = id => bookings.some(b => b.slot_id === id);
   $('#schedule').innerHTML = Object.keys(DAYS).map(code => {
     const d = days[code] || {}, ds = slots.filter(s => s.day_code === code), open = d.active !== false;
-    return `<div class="panel day-panel">
+    return `<div class="panel day-panel${open ? '' : ' closed'}">
       <div class="panel-head"><h2>${DAYS[code]}</h2>
         <label class="switch"><input type="checkbox" data-day-active="${code}" ${open ? 'checked' : ''}><span></span>${open ? 'Open' : 'Closed'}</label></div>
-      <form class="inline-form" data-day-date="${code}"><label>Date<input type="date" name="d" value="${esc(d.event_date || '')}"></label><button class="btn btn-ghost btn-sm" type="submit">Save date</button></form>
       <div class="slot-list">${ds.map(s => `<div class="slot-row">
-        <div><b>${slotTime(s)}</b><small>${s.booked} booked</small></div>
-        <form class="inline-form" data-cap="${esc(s.id)}"><label>Seats<input type="number" name="c" min="${s.booked}" value="${Number(s.capacity) || 0}" required></label><button class="btn btn-ghost btn-sm" type="submit">Save</button></form>
+        <div><b>${slotTime(s)}</b><small>${s.booked} of ${Number(s.capacity) || 0} seats booked this week</small></div>
         <label class="switch"><input type="checkbox" data-slot-active="${esc(s.id)}" ${s.active !== false ? 'checked' : ''}><span></span>${s.active !== false ? 'Open' : 'Closed'}</label>
-      </div>`).join('') || '<p class="empty">No time slots for this day.</p>'}</div>
+        <form class="inline-form" data-edit="${esc(s.id)}">
+          <label>From<input type="time" name="a" value="${esc(s.start_time)}" required></label>
+          <label>To<input type="time" name="b" value="${esc(s.end_time)}" required></label>
+          <label>Seats<input type="number" name="c" min="${s.booked}" max="200" value="${Number(s.capacity) || 0}" required></label>
+          <button class="btn btn-ghost btn-sm" type="submit">Save</button>
+          ${used(s.id) ? '' : `<button class="btn btn-danger btn-sm" type="button" data-remove="${esc(s.id)}">Remove</button>`}
+        </form>
+      </div>`).join('') || '<p class="empty">No time slots for this day yet.</p>'}</div>
+      <form class="inline-form add-slot" data-add="${code}">
+        <b class="add-title">Add a new time</b>
+        <label>From<input type="time" name="a" required></label>
+        <label>To<input type="time" name="b" required></label>
+        <label>Seats<input type="number" name="c" min="1" max="200" value="12" required></label>
+        <button class="btn btn-primary btn-sm" type="submit">Add time</button>
+      </form>
     </div>`;
   }).join('');
-  $$('[data-day-date]').forEach(f => f.onsubmit = e => { e.preventDefault(); write(() => fb.fs.setDoc(fb.fs.doc(fb.db, 'days', f.dataset.dayDate), { event_date: new FormData(f).get('d') || null }, { merge: true }), 'Date saved'); });
-  $$('[data-day-active]').forEach(i => i.onchange = () => write(() => fb.fs.setDoc(fb.fs.doc(fb.db, 'days', i.dataset.dayActive), { active: i.checked }, { merge: true }), i.checked ? 'Day opened' : 'Day closed'));
+  const times = f => { const v = new FormData(f); return { a: String(v.get('a') || '').slice(0, 5), b: String(v.get('b') || '').slice(0, 5), c: Number(v.get('c')) }; };
+  const check = ({ a, b, c }) => !/^\d\d:\d\d$/.test(a) || !/^\d\d:\d\d$/.test(b) ? 'Please enter both times.' : b <= a ? 'The end time must be after the start time.' : !(c >= 1 && c <= 200 && Number.isInteger(c)) ? 'Seats must be a whole number from 1 to 200.' : '';
+  $$('[data-day-active]').forEach(i => i.onchange = () => write(() => fb.fs.setDoc(fb.fs.doc(fb.db, 'days', i.dataset.dayActive), { day_name: DAYS[i.dataset.dayActive], active: i.checked }, { merge: true }), i.checked ? 'Day opened' : 'Day closed'));
   $$('[data-slot-active]').forEach(i => i.onchange = () => write(() => fb.fs.updateDoc(fb.fs.doc(fb.db, 'slots', i.dataset.slotActive), { active: i.checked }), i.checked ? 'Time slot opened' : 'Time slot closed'));
-  $$('[data-cap]').forEach(f => f.onsubmit = e => {
-    e.preventDefault(); const c = Number(new FormData(f).get('c'));
-    write(() => fb.fs.runTransaction(fb.db, async tx => { const ref = fb.fs.doc(fb.db, 'slots', f.dataset.cap), snap = await tx.get(ref); if (c < (Number(snap.data()?.booked) || 0)) throw new Error('Seats cannot be lower than the number already booked.'); tx.update(ref, { capacity: c }); }), 'Seats saved');
+  $$('[data-edit]').forEach(f => f.onsubmit = e => {
+    e.preventDefault(); const v = times(f), err = check(v); if (err) return toast(err);
+    write(() => fb.fs.runTransaction(fb.db, async tx => {
+      const ref = fb.fs.doc(fb.db, 'slots', f.dataset.edit), snap = await tx.get(ref), booked = Number(snap.data()?.booked) || 0;
+      if (v.c < booked) throw new Error(`Seats cannot be lower than the ${booked} already booked this week.`);
+      tx.update(ref, { start_time: v.a, end_time: v.b, capacity: v.c, booked });
+    }), 'Time slot saved');
+  });
+  $$('[data-add]').forEach(f => f.onsubmit = e => {
+    e.preventDefault(); const v = times(f), err = check(v), day = f.dataset.add; if (err) return toast(err);
+    if (slots.some(s => s.day_code === day && s.start_time === v.a)) return toast(`${DAYS[day]} already has a time starting at ${t12(v.a)} ${ampm(v.a)}.`);
+    const id = `${day}-${v.a.replace(':', '')}`;
+    write(async () => {
+      if (!days[day]) await fb.fs.setDoc(fb.fs.doc(fb.db, 'days', day), { day_name: DAYS[day], event_date: null, active: true });
+      await fb.fs.setDoc(fb.fs.doc(fb.db, 'slots', id), { day_code: day, start_time: v.a, end_time: v.b, capacity: v.c, booked: 0, active: true });
+    }, 'Time added');
+  });
+  $$('[data-remove]').forEach(btn => btn.onclick = () => {
+    if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = 'Tap again'; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = 'Remove'; } }, 4000); return; }
+    write(() => fb.fs.deleteDoc(fb.fs.doc(fb.db, 'slots', btn.dataset.remove)), 'Time removed');
   });
 }
 
