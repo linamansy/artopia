@@ -3,7 +3,7 @@
   "hosting": {
     "public": ".",
     "cleanUrls": true,
-    "ignore": ["firebase.json", "firestore.rules", "**/.*", "**/node_modules/**", "*.sql", "*.md", "netlify.toml", "tests/**"],
+    "ignore": ["firebase.json", "firestore.rules", "**/.*", "**/node_modules/**", "*.sql", "*.md", "netlify.toml", "tests/**", "email/**"],
     "headers": [
       { "source": "**/*.@(jpg|png|svg)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }] },
       { "source": "**/*.@(js|css)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },

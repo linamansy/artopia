@@ -43,3 +43,7 @@ You need access to the Firebase project `artopia-workshops`. Ask the owner to ad
 Tip: `firebase hosting:channel:deploy preview --project artopia-workshops` publishes a temporary preview link without touching the live site.
 
 The older Supabase scripts (`supabase*.sql`) are kept for reference only.
+
+## Booking emails
+
+New bookings are emailed to the owner (with the receipt) and to the customer by a Google Apps Script in `email/`. See `email/README.md` to set it up. It is separate from Firebase Hosting and is not deployed by `firebase deploy`.

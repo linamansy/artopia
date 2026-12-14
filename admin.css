@@ -149,3 +149,9 @@ input:focus,select:focus{border-color:var(--wine);box-shadow:0 0 0 3px #5a0d1b1a
   .bottom-nav button{border:0;background:none;height:44px;border-radius:10px;font-weight:600;color:var(--muted);cursor:pointer}
   .bottom-nav button.active{color:var(--wine);background:#f6eee6}
 }
+
+.add-slot{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);flex-wrap:wrap}
+.slot-row .inline-form{flex-wrap:wrap}
+.day-panel.closed{opacity:.7}
+.inline-form input[type=time]{width:110px}
+.add-title{flex-basis:100%;font-size:13px;color:var(--ink)}
