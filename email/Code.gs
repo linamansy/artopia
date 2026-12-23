@@ -5,7 +5,7 @@
  *   1. the owner an email with all the booking details and the InstaPay receipt attached;
  *   2. the customer an email with a copy of their booking (English and Arabic).
  * When the owner confirms a booking in the dashboard, the customer also gets a confirmation email.
- * Every Sunday at 11 PM (Cairo) it resets all seat counts for the new week (resetWeek).
+ * Every Sunday at 11 PM (Cairo) it moves next week's seat counts into this week's (resetWeek).
  *
  * It runs under the Google account of whoever sets it up. That account must be an owner of the
  * Firebase project, and the emails are sent from it (shown as "Artopia").
@@ -27,6 +27,8 @@ const DAYS = {
   mon: ['Monday', 'الاثنين'], tue: ['Tuesday', 'الثلاثاء'], wed: ['Wednesday', 'الأربعاء'], thu: ['Thursday', 'الخميس'],
   fri: ['Friday', 'الجمعة'], sat: ['Saturday', 'السبت'], sun: ['Sunday', 'الأحد']
 };
+const MONTHS = [['January', 'يناير'], ['February', 'فبراير'], ['March', 'مارس'], ['April', 'أبريل'], ['May', 'مايو'], ['June', 'يونيو'],
+  ['July', 'يوليو'], ['August', 'أغسطس'], ['September', 'سبتمبر'], ['October', 'أكتوبر'], ['November', 'نوفمبر'], ['December', 'ديسمبر']];
 const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
 
 /** Run this once by hand. It starts the every-minute check and sends you a test email. */
@@ -44,15 +46,32 @@ function setup() {
   Logger.log('Done. Emails go to ' + ownerEmail_());
 }
 
-/** Runs every Sunday night: every time slot gets all its seats back for the new week. */
+/**
+ * Runs every Sunday night. Each time slot counts seats for two weeks: "booked" (this week) and
+ * "booked_next" (bookings already made for next week). Next week's count becomes this week's,
+ * and next week starts empty. A slot reset in the last 12 hours is skipped, so a second run does no harm.
+ */
 function resetWeek() {
-  const now = new Date().toISOString();
-  const list = api_(`${BASE}/slots?pageSize=300`) || {};
+  const now = new Date(), list = api_(`${BASE}/slots?pageSize=300`) || {};
+  let done = 0;
   (list.documents || []).forEach(d => {
-    api_(`${d.name.replace(/^projects\/[^/]+\/databases\/\(default\)\/documents/, BASE)}?updateMask.fieldPaths=booked&updateMask.fieldPaths=week_start`,
-      { fields: { booked: { integerValue: '0' }, week_start: { timestampValue: now } } }, 'patch');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const f = decode_(d.fields || {});
+      if (f.week_start && now - new Date(f.week_start) < 12 * 3600e3) return;
+      const url = `${d.name.replace(/^projects\/[^/]+\/databases\/\(default\)\/documents/, BASE)}` +
+        '?updateMask.fieldPaths=booked&updateMask.fieldPaths=booked_next&updateMask.fieldPaths=week_start' +
+        `&currentDocument.updateTime=${encodeURIComponent(d.updateTime)}`;
+      try {
+        api_(url, { fields: { booked: { integerValue: String(Number(f.booked_next) || 0) }, booked_next: { integerValue: '0' },
+          week_start: { timestampValue: now.toISOString() } } }, 'patch');
+        done++; return;
+      } catch (e) {
+        d = api_(`${BASE}/slots/${d.name.split('/').pop()}`); // someone booked at that moment: read it again and retry
+        if (!d) return;
+      }
+    }
   });
-  Logger.log('Seats reset for ' + (list.documents || []).length + ' time slots');
+  Logger.log('New week started for ' + done + ' time slots');
 }
 
 /** Runs every minute. */
@@ -137,9 +156,10 @@ function ownerEmail_() { return OWNER_EMAIL || Session.getEffectiveUser().getEma
 function details_(b, lang) {
   const slot = getDoc_('slots/' + b.slot_id) || {};
   const dayName = (DAYS[slot.day_code] || [slot.day_code || '', slot.day_code || ''])[lang];
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(b.event_date || '');
   return {
     design: (DESIGNS[b.product_id] || [b.product_id, b.product_id])[lang],
-    day: dayName,
+    day: m ? `${dayName} ${Number(m[3])} ${MONTHS[Number(m[2]) - 1][lang]}` : dayName,
     time: slot.start_time ? `${t12_(slot.start_time)} to ${t12_(slot.end_time)}` : ''
   };
 }

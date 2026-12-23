@@ -20,6 +20,14 @@ const t12 = t => { const [h, m] = String(t || '0:0').split(':').map(Number); ret
 const ampm = t => Number(String(t || '0').split(':')[0]) >= 12 ? 'PM' : 'AM';
 const slotTime = s => ampm(s.start_time) === ampm(s.end_time) ? `${t12(s.start_time)} to ${t12(s.end_time)} ${ampm(s.end_time)}` : `${t12(s.start_time)} ${ampm(s.start_time)} to ${t12(s.end_time)} ${ampm(s.end_time)}`;
 const dateText = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+// Weeks run Monday to Sunday in Cairo. A slot's "booked" counts the week its last Sunday-night reset
+// (week_start) began, and "booked_next" the week after; a booking's event_date says which week it is for.
+const cairoDate = (at = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+const isoAdd = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const mondayOf = iso => isoAdd(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
+const msOf = ts => ts?.toMillis ? ts.toMillis() : ts ? Number(ts) || 0 : 0;
+const counterWeek = slot => msOf(slot.week_start) ? mondayOf(cairoDate(new Date(msOf(slot.week_start) + 3600e3))) : mondayOf(cairoDate());
+const longDate = d => d ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }) : '';
 const created = b => { const d = b.created_at?.toDate ? b.created_at.toDate() : b.created_at ? new Date(b.created_at) : null; return d ? d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
 const mailLink = (b) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.customer_email || '') ? `mailto:${b.customer_email}?subject=${encodeURIComponent('Your Artopia Christmas workshop booking')}` : '';
 
@@ -64,7 +72,7 @@ async function load() {
     getDocs(query(collection(fb.db, 'bookings'), orderBy('created_at', 'desc')))]);
   days = {}; daySnap.forEach(d => days[d.id] = d.data());
   if (!days.mon && await applySchedule(slotSnap)) return load();
-  slots = slotSnap.docs.map(d => ({ ...d.data(), id: d.id, booked: Number(d.data().booked) || 0 }))
+  slots = slotSnap.docs.map(d => ({ ...d.data(), id: d.id, booked: Number(d.data().booked) || 0, booked_next: Number(d.data().booked_next) || 0 }))
     .sort((a, b) => (DAY_ORDER[a.day_code] || 9) - (DAY_ORDER[b.day_code] || 9) || String(a.start_time).localeCompare(String(b.start_time)));
   bookings = bookSnap.docs.map(d => ({ ...d.data(), id: d.id }));
   render();
@@ -96,6 +104,7 @@ function render() {
   renderOverview(); renderBookings(); renderSchedule();
 }
 
+function bookingWhen(b, s) { return b.event_date && s ? `${longDate(b.event_date)}, ${slotTime(s)}` : slotName(s); }
 function slotName(s) { return s ? `${DAYS[s.day_code] || s.day_code}${days[s.day_code]?.event_date ? ' ' + dateText(days[s.day_code].event_date) : ''}, ${slotTime(s)}` : 'Unknown slot'; }
 
 function renderOverview() {
@@ -116,7 +125,7 @@ function renderOverview() {
     const closed = s.active === false || days[s.day_code]?.active === false;
     return `<div class="bar-row${closed ? ' closed' : ''}"><div class="bar-label"><span>${esc(slotName(s))}</span><b>${taken} / ${c}${closed ? ' (closed)' : ''}</b></div><div class="bar"><i style="width:${pct}%" class="${pct >= 100 ? 'full' : pct >= 75 ? 'high' : ''}"></i></div></div>`;
   }).join('') || '<p class="empty">No time slots yet. Add them in Schedule.</p>';
-  $('#pending-list').innerHTML = pend.slice(0, 6).map(b => `<div class="mini-row"><div><b>${esc(b.customer_name)}</b><small>${esc(slotName(slots.find(s => s.id === b.slot_id)))} · ${seats(b)} ${seats(b) > 1 ? 'people' : 'person'}</small></div><div class="mini-actions"><button class="btn btn-ghost btn-sm" data-receipt="${esc(b.id)}">Receipt</button><button class="btn btn-primary btn-sm" data-set="confirmed" data-id="${esc(b.id)}">Confirm</button></div></div>`).join('') || '<p class="empty">Nothing waiting. New bookings appear here.</p>';
+  $('#pending-list').innerHTML = pend.slice(0, 6).map(b => `<div class="mini-row"><div><b>${esc(b.customer_name)}</b><small>${esc(bookingWhen(b, slots.find(s => s.id === b.slot_id)))} · ${seats(b)} ${seats(b) > 1 ? 'people' : 'person'}</small></div><div class="mini-actions"><button class="btn btn-ghost btn-sm" data-receipt="${esc(b.id)}">Receipt</button><button class="btn btn-primary btn-sm" data-set="confirmed" data-id="${esc(b.id)}">Confirm</button></div></div>`).join('') || '<p class="empty">Nothing waiting. New bookings appear here.</p>';
   const byDesign = Object.keys(DESIGNS).map(k => [k, live.filter(b => b.product_id === k).reduce((n, b) => n + seats(b), 0)]), max = Math.max(1, ...byDesign.map(x => x[1]));
   $('#design-bars').innerHTML = byDesign.map(([k, n]) => `<div class="bar-row"><div class="bar-label"><span>${DESIGNS[k]}</span><b>${n}</b></div><div class="bar"><i style="width:${n / max * 100}%"></i></div></div>`).join('');
   bindActions($('#view-overview'));
@@ -137,7 +146,7 @@ function renderBookings() {
     const mail = mailLink(b);
     return `<tr>
       <td data-label="Customer"><b>${esc(b.customer_name)}</b><small>${esc(b.phone)}</small>${b.customer_email ? `<small>${esc(b.customer_email)}</small>` : ''}</td>
-      <td data-label="Slot">${esc(slotName(s))}</td>
+      <td data-label="Slot">${esc(bookingWhen(b, s))}</td>
       <td data-label="Design">${esc(DESIGNS[b.product_id] || b.product_id)}</td>
       <td data-label="People">${seats(b)}</td>
       <td data-label="Paid now">${egp(paid(b))}<small>${planText(b)}${due(b) ? `, ${egp(due(b))} at the door` : ''}</small></td>
@@ -157,12 +166,12 @@ function renderSchedule() {
       <div class="panel-head"><h2>${DAYS[code]}</h2>
         <label class="switch"><input type="checkbox" data-day-active="${code}" ${open ? 'checked' : ''}><span></span>${open ? 'Open' : 'Closed'}</label></div>
       <div class="slot-list">${ds.map(s => `<div class="slot-row">
-        <div><b>${slotTime(s)}</b><small>${s.booked} of ${Number(s.capacity) || 0} seats booked this week</small></div>
+        <div><b>${slotTime(s)}</b><small>${s.booked} of ${Number(s.capacity) || 0} seats booked this week${s.booked_next ? `, ${s.booked_next} next week` : ''}</small></div>
         <label class="switch"><input type="checkbox" data-slot-active="${esc(s.id)}" ${s.active !== false ? 'checked' : ''}><span></span>${s.active !== false ? 'Open' : 'Closed'}</label>
         <form class="inline-form" data-edit="${esc(s.id)}">
           <label>From<input type="time" name="a" value="${esc(s.start_time)}" required></label>
           <label>To<input type="time" name="b" value="${esc(s.end_time)}" required></label>
-          <label>Seats<input type="number" name="c" min="${s.booked}" max="200" value="${Number(s.capacity) || 0}" required></label>
+          <label>Seats<input type="number" name="c" min="${Math.max(s.booked, s.booked_next)}" max="200" value="${Number(s.capacity) || 0}" required></label>
           <button class="btn btn-ghost btn-sm" type="submit">Save</button>
           ${used(s.id) ? '' : `<button class="btn btn-danger btn-sm" type="button" data-remove="${esc(s.id)}">Remove</button>`}
         </form>
@@ -183,8 +192,8 @@ function renderSchedule() {
   $$('[data-edit]').forEach(f => f.onsubmit = e => {
     e.preventDefault(); const v = times(f), err = check(v); if (err) return toast(err);
     write(() => fb.fs.runTransaction(fb.db, async tx => {
-      const ref = fb.fs.doc(fb.db, 'slots', f.dataset.edit), snap = await tx.get(ref), booked = Number(snap.data()?.booked) || 0;
-      if (v.c < booked) throw new Error(`Seats cannot be lower than the ${booked} already booked this week.`);
+      const ref = fb.fs.doc(fb.db, 'slots', f.dataset.edit), snap = await tx.get(ref), booked = Number(snap.data()?.booked) || 0, most = Math.max(booked, Number(snap.data()?.booked_next) || 0);
+      if (v.c < most) throw new Error(`Seats cannot be lower than the ${most} already booked for one week.`);
       tx.update(ref, { start_time: v.a, end_time: v.b, capacity: v.c, booked });
     }), 'Time slot saved');
   });
@@ -194,7 +203,7 @@ function renderSchedule() {
     const id = `${day}-${v.a.replace(':', '')}`;
     write(async () => {
       if (!days[day]) await fb.fs.setDoc(fb.fs.doc(fb.db, 'days', day), { day_name: DAYS[day], event_date: null, active: true });
-      await fb.fs.setDoc(fb.fs.doc(fb.db, 'slots', id), { day_code: day, start_time: v.a, end_time: v.b, capacity: v.c, booked: 0, active: true });
+      await fb.fs.setDoc(fb.fs.doc(fb.db, 'slots', id), { day_code: day, start_time: v.a, end_time: v.b, capacity: v.c, booked: 0, booked_next: 0, week_start: fb.fs.serverTimestamp(), active: true });
     }, 'Time added');
   });
   $$('[data-remove]').forEach(btn => btn.onclick = () => {
@@ -224,14 +233,15 @@ async function setStatus(id, status) {
   await runTransaction(fb.db, async tx => {
     const bRef = doc(fb.db, 'bookings', id), bSnap = await tx.get(bRef);
     if (!bSnap.exists()) throw new Error('Booking not found');
-    const b = bSnap.data(), n = seats(b), sRef = doc(fb.db, 'slots', b.slot_id), sSnap = await tx.get(sRef), slot = sSnap.data() || {}, booked = Number(slot.booked) || 0;
-    // Seats are reset every Sunday night; a booking from an earlier week no longer counts against this week's seats.
-    const made = b.created_at?.toMillis ? b.created_at.toMillis() : 0, weekStart = slot.week_start?.toMillis ? slot.week_start.toMillis() : 0;
-    const thisWeek = !weekStart || made >= weekStart;
-    const wasLive = b.booking_status !== 'cancelled' && thisWeek, isLive = status !== 'cancelled' && thisWeek; let next = booked;
-    if (wasLive && !isLive) next = Math.max(0, booked - n);
-    if (!wasLive && isLive) { if (booked + n > (Number(slot.capacity) || 0)) throw new Error('No seats left in this time slot.'); next = booked + n; }
-    if (sSnap.exists() && next !== booked) tx.update(sRef, { booked: next });
+    const b = bSnap.data(), n = seats(b), sRef = doc(fb.db, 'slots', b.slot_id), sSnap = await tx.get(sRef), slot = sSnap.data() || {};
+    // Which seat counter this booking uses: this week's, next week's, or none (its week is over).
+    let field = null;
+    if (b.event_date) { const wk = mondayOf(b.event_date), cw = counterWeek(slot); field = wk === cw ? 'booked' : wk === isoAdd(cw, 7) ? 'booked_next' : null; }
+    else if (!msOf(slot.week_start) || msOf(b.created_at) >= msOf(slot.week_start)) field = 'booked';
+    const count = field ? Number(slot[field]) || 0 : 0, wasLive = b.booking_status !== 'cancelled', isLive = status !== 'cancelled'; let next = count;
+    if (field && wasLive && !isLive) next = Math.max(0, count - n);
+    if (field && !wasLive && isLive) { if (count + n > (Number(slot.capacity) || 0)) throw new Error('No seats left in this time slot.'); next = count + n; }
+    if (sSnap.exists() && next !== count) tx.update(sRef, { [field]: next });
     tx.update(bRef, { booking_status: status, payment_status: status, payment_confirmed_at: status === 'confirmed' ? serverTimestamp() : null });
   });
 }
@@ -262,7 +272,7 @@ $('#search').oninput = renderBookings; $('#f-day').onchange = renderBookings;
 
 $('#export').onclick = () => {
   const head = ['Name', 'Phone', 'Email', 'Day', 'Date', 'Time', 'Design', 'People', 'Total EGP', 'Paid now EGP', 'Due at door EGP', 'Payment', 'Status', 'Booked on'];
-  const rows = filtered().map(b => { const s = slots.find(x => x.id === b.slot_id) || {}; return [b.customer_name, b.phone, b.customer_email || '', DAYS[s.day_code] || '', days[s.day_code]?.event_date || '', s.start_time ? slotTime(s) : '', DESIGNS[b.product_id] || b.product_id, seats(b), b.total_amount, paid(b), due(b), planText(b), STATUS[b.booking_status] || b.booking_status, created(b)]; });
+  const rows = filtered().map(b => { const s = slots.find(x => x.id === b.slot_id) || {}; return [b.customer_name, b.phone, b.customer_email || '', DAYS[s.day_code] || '', b.event_date || days[s.day_code]?.event_date || '', s.start_time ? slotTime(s) : '', DESIGNS[b.product_id] || b.product_id, seats(b), b.total_amount, paid(b), due(b), planText(b), STATUS[b.booking_status] || b.booking_status, created(b)]; });
   const csv = [head, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `artopia-bookings-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
 };

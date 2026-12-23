@@ -27,15 +27,23 @@ service cloud.firestore {
           && request.resource.data.capacity is int
           && request.resource.data.booked is int
           && request.resource.data.booked >= 0
-          && request.resource.data.capacity >= request.resource.data.booked)
+          && request.resource.data.capacity >= request.resource.data.booked
+          && request.resource.data.get('booked_next', 0) is int
+          && request.resource.data.get('booked_next', 0) >= 0
+          && request.resource.data.capacity >= request.resource.data.get('booked_next', 0))
         || (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['booked', 'last_booking'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['booked', 'booked_next', 'last_booking'])
           && request.resource.data.last_booking is string
           && !exists(bookingPath(request.resource.data.last_booking))
           && existsAfter(bookingPath(request.resource.data.last_booking))
           && getAfter(bookingPath(request.resource.data.last_booking)).data.slot_id == slot
-          && request.resource.data.booked == resource.data.booked + getAfter(bookingPath(request.resource.data.last_booking)).data.participants
-          && request.resource.data.booked <= resource.data.capacity
+          // A booking adds its people to this week's seats or to next week's seats, never both.
+          && ((request.resource.data.booked == resource.data.booked + getAfter(bookingPath(request.resource.data.last_booking)).data.participants
+              && request.resource.data.booked <= resource.data.capacity
+              && request.resource.data.get('booked_next', 0) == resource.data.get('booked_next', 0))
+            || (request.resource.data.get('booked_next', 0) == resource.data.get('booked_next', 0) + getAfter(bookingPath(request.resource.data.last_booking)).data.participants
+              && request.resource.data.get('booked_next', 0) <= resource.data.capacity
+              && request.resource.data.booked == resource.data.booked))
           && resource.data.active == true
           && get(/databases/$(database)/documents/days/$(resource.data.day_code)).data.active == true
         );
@@ -43,7 +51,7 @@ service cloud.firestore {
 
     match /bookings/{id} {
       allow read, update, delete: if isAdmin();
-      allow create: if request.resource.data.keys().hasOnly(['customer_name', 'phone', 'customer_email', 'product_id', 'slot_id', 'participants', 'total_amount', 'deposit_amount', 'balance_amount', 'payment_plan', 'booking_status', 'payment_status', 'created_at'])
+      allow create: if request.resource.data.keys().hasOnly(['customer_name', 'phone', 'customer_email', 'product_id', 'slot_id', 'participants', 'total_amount', 'deposit_amount', 'balance_amount', 'payment_plan', 'booking_status', 'payment_status', 'event_date', 'created_at'])
         && request.resource.data.keys().hasAll(['customer_name', 'phone', 'product_id', 'slot_id', 'participants', 'total_amount', 'deposit_amount', 'balance_amount', 'payment_plan', 'booking_status', 'payment_status', 'created_at'])
         && request.resource.data.customer_name is string && request.resource.data.customer_name.size() >= 1 && request.resource.data.customer_name.size() <= 100
         && request.resource.data.phone is string && request.resource.data.phone.size() >= 3 && request.resource.data.phone.size() <= 25
@@ -57,13 +65,16 @@ service cloud.firestore {
         && (!('customer_email' in request.resource.data) || (request.resource.data.customer_email is string
             && request.resource.data.customer_email.size() <= 120
             && request.resource.data.customer_email.matches('^[^@\\s]+@[^@\\s]+[.][^@\\s]+$')))
+        && (!('event_date' in request.resource.data) || (request.resource.data.event_date is string
+            && request.resource.data.event_date.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}$')))
         && request.resource.data.booking_status == 'pending'
         && request.resource.data.payment_status == 'pending'
         && request.resource.data.created_at == request.time
         && request.resource.data.slot_id is string
         && exists(slotPath(request.resource.data.slot_id))
         && getAfter(slotPath(request.resource.data.slot_id)).data.last_booking == id
-        && getAfter(slotPath(request.resource.data.slot_id)).data.booked == get(slotPath(request.resource.data.slot_id)).data.booked + request.resource.data.participants
+        && (getAfter(slotPath(request.resource.data.slot_id)).data.booked == get(slotPath(request.resource.data.slot_id)).data.booked + request.resource.data.participants
+          || getAfter(slotPath(request.resource.data.slot_id)).data.get('booked_next', 0) == get(slotPath(request.resource.data.slot_id)).data.get('booked_next', 0) + request.resource.data.participants)
         && existsAfter(/databases/$(database)/documents/receipts/$(id));
     }
 
