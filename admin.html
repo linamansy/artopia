@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="admin.css?v=20261209c">
+  <link rel="stylesheet" href="admin.css?v=20261209cx">
 </head>
 <body>
   <div id="loading" class="center-screen"><div class="spinner" aria-label="Loading"></div></div>
@@ -58,7 +58,7 @@
         <div class="kpis" id="kpis"></div>
         <div class="grid-2">
           <div class="panel">
-            <div class="panel-head"><h2>Seats by time slot</h2></div>
+            <div class="panel-head"><h2>Seats by time slot, this week</h2></div>
             <div id="slot-bars"></div>
           </div>
           <div class="panel">
@@ -74,8 +74,8 @@
 
       <section id="view-bookings" class="view" hidden>
         <div class="toolbar">
-          <input id="search" type="search" placeholder="Search name or phone" aria-label="Search bookings">
-          <select id="f-day" aria-label="Filter by day"><option value="">All days</option><option value="thu">Thursday</option><option value="fri">Friday</option><option value="sat">Saturday</option></select>
+          <input id="search" type="search" placeholder="Search name, phone or email" aria-label="Search bookings">
+          <select id="f-day" aria-label="Filter by day"><option value="">All days</option><option value="mon">Monday</option><option value="tue">Tuesday</option><option value="wed">Wednesday</option><option value="thu">Thursday</option><option value="fri">Friday</option><option value="sat">Saturday</option><option value="sun">Sunday</option></select>
           <div class="chips" role="group" aria-label="Filter by status">
             <button data-status-filter="" class="chip active">All</button>
             <button data-status-filter="pending" class="chip">Waiting</button>
@@ -94,7 +94,7 @@
       </section>
 
       <section id="view-schedule" class="view" hidden>
-        <p class="muted">Set the calendar date for each workshop day, open or close a day or a time slot, and change how many seats each slot has. Closed slots disappear from the booking form.</p>
+        <p class="muted">Add, change or remove workshop times, set the seats for each time, and open or close whole days. Closed days and times disappear from the booking form. Seats go back to full every Sunday night.</p>
         <div id="schedule"></div>
       </section>
     </div>
@@ -112,6 +112,6 @@
   <script>window.ARTOPIA_CONFIG = {
     firebase: { apiKey: "AIzaSyBVGtdRXwZU6NOIT2l0SoPoLWYr1P3JOUE", authDomain: "artopia-workshops.firebaseapp.com", projectId: "artopia-workshops", appId: "1:89251297452:web:88c1047693bf7609cd0709" }
   };</script>
-  <script type="module" src="admin.js?v=20261209c"></script>
+  <script type="module" src="admin.js?v=20261223a"></script>
 </body>
 </html>
