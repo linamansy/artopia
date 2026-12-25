@@ -491,3 +491,28 @@ body.modal-open{overflow:hidden}
 .venue-art::before{display:none!important}
 .venue-photo{width:100%!important;height:auto!important;max-height:none!important;object-fit:contain!important;border-radius:16px}
 .christmas-mini-art span{width:100%;min-height:3.9em;display:flex!important;align-items:center;justify-content:center;line-height:1.25}
+
+/* Collaboration evening, shown only while it can still be booked */
+.event{padding:56px 3.5% 0}
+.event[hidden]{display:none}
+.event-card{display:grid;grid-template-columns:1.25fr 1fr;gap:48px;align-items:center;background:var(--wine);color:#f8ecdc;border-radius:28px;padding:48px 52px;box-shadow:0 24px 50px #45121f26}
+.event .eyebrow{color:#e6c896}
+.event-logos{display:flex;align-items:center;gap:14px;margin:20px 0 0}
+.event-logos img{display:block;width:64px;height:64px;border-radius:50%;object-fit:cover;background:#fff}
+.event-logos i{font:500 22px var(--serif);color:var(--gold)}
+.event h2{font:600 clamp(38px,5vw,62px)/1.05 var(--serif);letter-spacing:-.03em;color:#fff8ed;margin:16px 0 14px}
+.event h2 em{font-weight:500;color:var(--gold);padding:0 .08em}
+.event-copy p{margin:0;max-width:430px;font-size:15px;line-height:1.75;color:#ecd9c8}
+.event-copy a{color:#fff8ed;border-bottom:1px solid var(--gold)}
+.event-side{border-inline-start:1px solid #ffffff2e;padding-inline-start:48px}
+.event-when b{display:block;font:600 27px/1.25 var(--serif);color:#fff8ed}
+.event-when span{display:inline-block;margin-top:6px;font-size:17px}
+.event-when a{display:block;width:fit-content;margin-top:10px;font-size:15px;border-bottom:1px solid var(--gold)}
+.event-meta{display:flex;flex-wrap:wrap;gap:6px 22px;margin:16px 0 24px;font-size:14px;color:#ecd9c8}
+.event .button{background:#fff8ed;border-color:#fff8ed;color:var(--wine);border-radius:999px;padding:17px 32px;font-size:15px;font-weight:600}
+.event .button:hover:not(:disabled){background:#f1dfc4;border-color:#f1dfc4}
+.event .button:disabled{opacity:.6;cursor:default}
+.rtl .event h2{letter-spacing:0}
+@media(max-width:850px){.event{padding:32px 5% 0}.event-card{grid-template-columns:1fr;gap:22px;padding:30px 24px;border-radius:22px}.event-side{border-inline-start:0;padding-inline-start:0;border-top:1px solid #ffffff2e;padding-top:22px}.event .button{width:100%}}
+.form-grid .field{min-width:0;grid-template-columns:minmax(0,1fr)}.form-grid .field select{width:100%;min-width:0;text-overflow:ellipsis}
+.rtl .event .eyebrow,.rtl .modal .eyebrow{flex-direction:row;justify-content:flex-start}

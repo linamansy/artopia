@@ -18,6 +18,12 @@ const OWNER_EMAIL = '';
 const SITE = 'https://artopia-workshops.web.app';
 const SENDER_NAME = 'Artopia';
 
+// One-off collaboration evening held somewhere else. Bookings for this slot on this date get its
+// name and venue in their emails. Keep in step with EVENT in app.js.
+const EVENT = { slot_id: 'sun-1900', date: '2026-12-27', name: 'Artopia x SIP',
+  venue: ['SIP Laketown, New Cairo', 'SIP Laketown، القاهرة الجديدة'] };
+const VENUE = ['Maran Residence, Cairo', 'ماران ريزيدنس، القاهرة'];
+
 const DESIGNS = {
   tree: ['Tree on Canvas', 'شجرة على لوحة'],
   snowman: ['Snowman on Canvas', 'رجل الثلج على لوحة'],
@@ -102,7 +108,7 @@ function sendOwnerEmail_(b) {
   const d = details_(b, 0);
   const rows = [
     ['Name', b.customer_name], ['Phone', b.phone], ['Email', b.customer_email || 'not given'],
-    ['Design', d.design], ['People', b.participants], ['Day', d.day], ['Time', d.time],
+    ['Design', d.design], ['People', b.participants], ['Day', d.day], ['Time', d.time], ['Venue', d.venue],
     ['Payment', b.payment_plan === 'full' ? 'Paid in full' : '50% deposit'],
     ['Paid by InstaPay', egp_(b.deposit_amount)], ['To pay at the workshop', egp_(b.balance_amount)],
     ['Total', egp_(b.total_amount)], ['Booking ID', b.id]
@@ -122,9 +128,9 @@ function sendOwnerEmail_(b) {
 function sendCustomerEmail_(b, confirmed) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.customer_email || '')) return;
   const en = details_(b, 0), ar = details_(b, 1);
-  const rowsEn = [['Design', en.design], ['Day', en.day], ['Time', en.time], ['People', String(b.participants)],
+  const rowsEn = [['Design', en.design], ['Day', en.day], ['Time', en.time], ['Venue', en.venue], ['People', String(b.participants)],
     ['Paid by InstaPay', egp_(b.deposit_amount)], ['To pay at the workshop', egp_(b.balance_amount)]];
-  const rowsAr = [['التصميم', ar.design], ['اليوم', ar.day], ['الوقت', ar.time], ['عدد الأشخاص', String(b.participants)],
+  const rowsAr = [['التصميم', ar.design], ['اليوم', ar.day], ['الوقت', ar.time], ['المكان', ar.venue], ['عدد الأشخاص', String(b.participants)],
     ['المبلغ المحوّل', egp_(b.deposit_amount)], ['المتبقي يوم الورشة', egp_(b.balance_amount)]];
   const introEn = confirmed
     ? `Hi ${esc_(b.customer_name)}, your payment is checked and your booking is confirmed. See you at the workshop!`
@@ -135,12 +141,12 @@ function sendCustomerEmail_(b, confirmed) {
   const html = wrap_(`
     <h2 style="margin:0 0 12px">${confirmed ? 'Your booking is confirmed' : 'We received your booking'}</h2>
     <p>${introEn}</p>${table_(rowsEn)}
-    <p style="color:#777;font-size:13px">Venue: Maran Residence, Cairo. Reply to this email if you have a question.</p>
+    <p style="color:#777;font-size:13px">Venue: ${en.venue}. Reply to this email if you have a question.</p>
     <hr style="border:0;border-top:1px solid #eee;margin:24px 0">
     <div dir="rtl" style="text-align:right">
       <h2 style="margin:0 0 12px">${confirmed ? 'تم تأكيد حجزك' : 'استلمنا حجزك'}</h2>
       <p>${introAr}</p>${table_(rowsAr, true)}
-      <p style="color:#777;font-size:13px">المكان: ماران ريزيدنس، القاهرة. للاستفسار رد على هذه الرسالة.</p>
+      <p style="color:#777;font-size:13px">المكان: ${ar.venue}. للاستفسار رد على هذه الرسالة.</p>
     </div>`);
   MailApp.sendEmail({
     to: b.customer_email, name: SENDER_NAME, replyTo: ownerEmail_(),
@@ -157,7 +163,9 @@ function details_(b, lang) {
   const slot = getDoc_('slots/' + b.slot_id) || {};
   const dayName = (DAYS[slot.day_code] || [slot.day_code || '', slot.day_code || ''])[lang];
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(b.event_date || '');
+  const isEvent = b.slot_id === EVENT.slot_id && b.event_date === EVENT.date;
   return {
+    venue: isEvent ? `${EVENT.name}, ${EVENT.venue[lang]}` : VENUE[lang],
     design: (DESIGNS[b.product_id] || [b.product_id, b.product_id])[lang],
     day: m ? `${dayName} ${Number(m[3])} ${MONTHS[Number(m[2]) - 1][lang]}` : dayName,
     time: slot.start_time ? `${t12_(slot.start_time)} to ${t12_(slot.end_time)}` : ''
